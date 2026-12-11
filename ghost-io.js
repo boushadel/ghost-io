@@ -1168,11 +1168,11 @@ function move(e){
 /**
  * Resolves head-on collisions (two heads entering the same cell OR swapping cells)
  * BEFORE commit() and move().
- * FIX RATIONALE [RULE-12]: If the collision occurs on territory owned by one of
- * the two colliding entities (`aOnOwn` vs `bOnOwn`), that territory owner wins
- * immediately regardless of total territory %. Only when the collision occurs in
- * empty/neutral land (or land owned by neither colliding party) does the entity
- * with higher territory % (`pct`) win, with an exact tie eliminating both.
+ * FIX RATIONALE [RULE-12] & [RULE-06]: If the collision occurs on territory owned
+ * by one of the two colliding entities ('aOnOwn' vs 'bOnOwn'), that territory owner
+ * wins immediately regardless of total territory %. Only when the collision occurs
+ * in empty/neutral land (or land owned by neither colliding party) does the entity
+ * with higher territory % ('pct') win, with an exact tie eliminating both.
  */
 function resolveHeadOn(){
   var n = ents.length, nx = [], i, j, a, b, tx, ty;
