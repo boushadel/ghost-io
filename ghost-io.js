@@ -68,6 +68,12 @@
 //               round rather than raw outliers or fixed constants, and the respawn
 //               countdown overlay must display the killer's name and cause (including
 //               territory enclosure kills).
+//   - [RULE-12] Territory-Priority Head-On Collisions: When two entities collide
+//               head-on, if the collision occurs on territory owned by one of the
+//               two colliding entities, that territory owner wins regardless of
+//               total territory percentage. Only when the collision occurs on
+//               empty/neutral land (or land owned by neither colliding party) does
+//               the entity with higher territory percentage (`pct`) win.
 //
 // [C] SYSTEM ARCHITECTURE & DATABASE SCHEMA REFERENCE
 // ----------------------------------------------------------------------------
@@ -1161,8 +1167,12 @@ function move(e){
 
 /**
  * Resolves head-on collisions (two heads entering the same cell OR swapping cells)
- * BEFORE commit() and move(). The entity with larger territory % wins;
- * an exact tie eliminates both entities.
+ * BEFORE commit() and move().
+ * FIX RATIONALE [RULE-12]: If the collision occurs on territory owned by one of
+ * the two colliding entities (`aOnOwn` vs `bOnOwn`), that territory owner wins
+ * immediately regardless of total territory %. Only when the collision occurs in
+ * empty/neutral land (or land owned by neither colliding party) does the entity
+ * with higher territory % (`pct`) win, with an exact tie eliminating both.
  */
 function resolveHeadOn(){
   var n = ents.length, nx = [], i, j, a, b, tx, ty;
@@ -1173,8 +1183,13 @@ function resolveHeadOn(){
   for (i = 0; i < n; i++) for (j = i + 1; j < n; j++){
     a = ents[i]; b = ents[j];
     if (!a.alive || !b.alive) continue;
-    if (nx[i] === nx[j] || (nx[i] === b.y * W + b.x && nx[j] === a.y * W + a.x)){
-      if (a.pct > b.pct){ kill(b, a, 'head-on(' + a.pct.toFixed(1) + '>' + b.pct.toFixed(1) + ')'); a.kills++; }
+    var cellA = a.y * W + a.x, cellB = b.y * W + b.x;
+    if (nx[i] === nx[j] || (nx[i] === cellB && nx[j] === cellA)){
+      var aOnOwn = (owner[nx[i]] === a.id) || (owner[cellA] === a.id && owner[nx[j]] === a.id);
+      var bOnOwn = (owner[nx[j]] === b.id) || (owner[cellB] === b.id && owner[nx[i]] === b.id);
+      if (aOnOwn && !bOnOwn){ kill(b, a, 'head-on-home'); a.kills++; }
+      else if (bOnOwn && !aOnOwn){ kill(a, b, 'head-on-home'); b.kills++; }
+      else if (a.pct > b.pct){ kill(b, a, 'head-on(' + a.pct.toFixed(1) + '>' + b.pct.toFixed(1) + ')'); a.kills++; }
       else if (b.pct > a.pct){ kill(a, b, 'head-on(' + b.pct.toFixed(1) + '>' + a.pct.toFixed(1) + ')'); b.kills++; }
       else { kill(a, null, 'head-on-tie'); kill(b, null, 'head-on-tie'); }
     }
@@ -1466,8 +1481,8 @@ function headNear(e){
 // ============================================================================
 // [SECTION 7] TACTICAL GHOST AI & STYLE-MATCHED PATHFINDING
 // Purpose: Drives autonomous AI ghosts strictly through the human player's
-// learned behavioral parameters ([RULE-08], [RULE-10], [RULE-11]) — without
-// hardcoded "smartness" overrides that make all ghosts play identically.
+// learned behavioral parameters ([RULE-08], [RULE-10], [RULE-11], [RULE-12])
+// without hardcoded "smartness" overrides that make all ghosts play identically.
 // ============================================================================
 function safe(e, c){
   var nx = e.x + DX[c], ny = e.y + DY[c];
@@ -1699,11 +1714,11 @@ function policy(e){
 /**
  * Evaluates candidate direction 'c' for Style DNA alignment and player-scaled
  * hazard awareness.
- * FIX RATIONALE [RULE-10]: Previously applied hardcoded -80 / -28 collision
- * penalties to ALL ghosts regardless of player skill. Now scales head-on and
- * exposed-trail danger penalties by e.awareness (0.05..0.98) so oblivious or
- * reckless players produce ghosts that genuinely walk into danger just like
- * their owners, while attentive players produce sharp evasive ghosts.
+ * FIX RATIONALE [RULE-10] & [RULE-12]: Scales head-on and exposed-trail danger
+ * penalties by e.awareness (0.05..0.98) and aligns head-on outcome prediction
+ * with territory priority: stepping into a rival's own territory ('owner[idx] === o.id')
+ * is a losing head-on even with larger territory %, whereas stepping inside one's
+ * own territory ('owner[idx] === e.id') wins head-ons regardless of territory %.
  */
 function scoreMove(e, c, isPreferred){
   var nx = e.x + DX[c], ny = e.y + DY[c];
@@ -1721,9 +1736,10 @@ function scoreMove(e, c, isPreferred){
     var o = ents[n];
     if (o === e || !o.alive) continue;
     var d = Math.abs(o.x - nx) + Math.abs(o.y - ny);
-    if (d === 0 && o.pct >= e.pct) sc -= 80 * aw;
+    var loseHeadOn = (owner[idx] === o.id) || (owner[idx] !== e.id && o.pct >= e.pct);
+    if (d === 0 && loseHeadOn) sc -= 80 * aw;
     else if (d === 1 && len > 0) sc -= 28 * aw;
-    else if (d === 1 && o.pct >= e.pct) sc -= 18 * aw;
+    else if (d === 1 && loseHeadOn) sc -= 18 * aw;
   }
 
   var wd = Math.min(nx, W - 1 - nx, ny, H - 1 - ny);
